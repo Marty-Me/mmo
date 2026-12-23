@@ -272,7 +272,8 @@ fn update_status(
     mut status: Query<&mut Text, With<StatusText>>,
 ) {
     let line = if connected.is_empty() {
-        "Looking for the server...".to_string()
+        "Looking for the server...\nIf this takes long, check the address and the join code"
+            .to_string()
     } else {
         format!(
             "Players here: {}\nWalk with WASD or the arrow keys",

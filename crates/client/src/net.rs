@@ -1,6 +1,6 @@
 //! Connection, input and prediction. Works without a window, which the tests rely on.
 
-use core::net::{Ipv4Addr, SocketAddr};
+use core::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
 use core::time::Duration;
 
 use bevy::prelude::*;
@@ -10,9 +10,10 @@ use lightyear::prelude::client::input::InputSystems;
 use lightyear::prelude::client::*;
 use lightyear::prelude::input::native::{ActionState, InputMarker};
 use lightyear::prelude::*;
+use shared::join_key::JoinKey;
 use shared::movement::{self, MoveInput};
 use shared::protocol::{Player, Position, ProtocolPlugin};
-use shared::{DEV_PRIVATE_KEY, PROTOCOL_ID, tick_duration};
+use shared::{PROTOCOL_ID, tick_duration};
 
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 
@@ -24,12 +25,35 @@ pub struct ClientNetPlugin {
     pub server: SocketAddr,
     /// Must be unique among connected players.
     pub client_id: u64,
+    /// Must be the same as the server's.
+    pub key: JoinKey,
 }
 
 #[derive(Resource)]
 struct ConnectionSettings {
     server: SocketAddr,
     client_id: u64,
+    key: JoinKey,
+}
+
+impl ConnectionSettings {
+    /// Has new encryption keys every time, so make one for each attempt to connect.
+    fn new_session(&self) -> Result<NetcodeClient> {
+        Ok(NetcodeClient::new(
+            Authentication::Manual {
+                server_addr: self.server,
+                client_id: self.client_id,
+                private_key: self.key.bytes(),
+                protocol_id: PROTOCOL_ID,
+            },
+            NetcodeConfig {
+                client_timeout_secs: 3,
+                // Never, because the two computers' clocks may differ.
+                token_expire_secs: -1,
+                ..default()
+            },
+        )?)
+    }
 }
 
 impl Plugin for ClientNetPlugin {
@@ -44,6 +68,7 @@ impl Plugin for ClientNetPlugin {
         app.insert_resource(ConnectionSettings {
             server: self.server,
             client_id: self.client_id,
+            key: self.key,
         });
         app.add_systems(Startup, start_connection);
         app.add_systems(Update, retry_connection);
@@ -57,28 +82,20 @@ impl Plugin for ClientNetPlugin {
 }
 
 fn start_connection(mut commands: Commands, settings: Res<ConnectionSettings>) -> Result {
+    // Port 0 lets the system pick a free one, so several clients fit on one computer.
+    let local: SocketAddr = match settings.server {
+        SocketAddr::V4(_) => (Ipv4Addr::UNSPECIFIED, 0).into(),
+        SocketAddr::V6(_) => (Ipv6Addr::UNSPECIFIED, 0).into(),
+    };
     let client = commands
         .spawn((
             Name::new("Connection"),
             Client,
             ReplicationReceiver,
             Link::default(),
-            // Port 0 lets the system pick a free one, so several clients fit on one computer.
-            LocalAddr(SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0))),
+            LocalAddr(local),
             PeerAddr(settings.server),
-            NetcodeClient::new(
-                Authentication::Manual {
-                    server_addr: settings.server,
-                    client_id: settings.client_id,
-                    private_key: DEV_PRIVATE_KEY,
-                    protocol_id: PROTOCOL_ID,
-                },
-                NetcodeConfig {
-                    client_timeout_secs: 3,
-                    token_expire_secs: -1,
-                    ..default()
-                },
-            )?,
+            settings.new_session()?,
             UdpIo::default(),
         ))
         .id();
@@ -89,19 +106,22 @@ fn start_connection(mut commands: Commands, settings: Res<ConnectionSettings>) -
 /// Keeps trying, so it does not matter whether the server or the client starts first.
 fn retry_connection(
     time: Res<Time<Real>>,
+    settings: Res<ConnectionSettings>,
     offline: Query<Entity, (With<Client>, With<Disconnected>)>,
     mut waited: Local<Duration>,
     mut commands: Commands,
-) {
+) -> Result {
     let Ok(client) = offline.single() else {
         *waited = Duration::ZERO;
-        return;
+        return Ok(());
     };
     *waited += time.delta();
     if *waited >= RETRY_EVERY {
         *waited = Duration::ZERO;
+        commands.entity(client).insert(settings.new_session()?);
         commands.trigger(Connect { entity: client });
     }
+    Ok(())
 }
 
 fn take_control(
