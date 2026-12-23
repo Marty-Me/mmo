@@ -1,0 +1,14 @@
+[package]
+name = "server"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+shared.workspace = true
+bevy = { workspace = true, features = ["bevy_log", "bevy_state"] }
+lightyear = { workspace = true, features = ["server"] }
+clap.workspace = true
+
+[lints]
+workspace = true
