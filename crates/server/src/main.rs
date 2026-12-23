@@ -63,8 +63,11 @@ fn main() -> Result<(), String> {
         .add_plugins((
             MinimalPlugins.set(ScheduleRunnerPlugin::run_loop(tick_duration() / 2)),
             LogPlugin {
-                // These two write a line for every stray packet, so anyone could fill the disk.
-                filter: format!("{DEFAULT_FILTER}lightyear_netcode=error,lightyear_udp=off"),
+                // Netcode and UDP write a line for every stray packet, so anyone could fill the
+                // disk. The third reports every late input, which is normal on the internet.
+                filter: format!(
+                    "{DEFAULT_FILTER}lightyear_netcode=error,lightyear_udp=off,lightyear_debug=off"
+                ),
                 ..default()
             },
             TransformPlugin,
